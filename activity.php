@@ -3829,12 +3829,35 @@ if (!function_exists('portal_activity_student_card_summary')) {
     }
 }
 
+if (!function_exists('portal_activity_restricted_block')) {
+    /**
+     * Restricted accounts cannot start or submit activities.
+     * Matches file submit_work: "Restrict submissions" blocks all coursework.
+     *
+     * @return array{ok:false,error:string}|null
+     */
+    function portal_activity_restricted_block(int $userId): ?array
+    {
+        if ($userId <= 0 || !function_exists('portal_find_user_by_id') || !function_exists('portal_user_is_restricted')) {
+            return null;
+        }
+        if (!portal_user_is_restricted(portal_find_user_by_id($userId))) {
+            return null;
+        }
+        return ['ok' => false, 'error' => 'Your account is restricted and cannot submit coursework.'];
+    }
+}
+
 if (!function_exists('portal_activity_can_start')) {
     function portal_activity_can_start(array $activity, int $userId): array
     {
         $courseId = (int) ($activity['course_id'] ?? 0);
         if (!portal_can_access_course($courseId)) {
             return ['ok' => false, 'error' => 'You do not have access to this activity.'];
+        }
+        $restricted = portal_activity_restricted_block($userId);
+        if ($restricted !== null) {
+            return $restricted;
         }
         if (($activity['status'] ?? '') !== 'published' && !portal_can_manage_course($courseId)) {
             return ['ok' => false, 'error' => 'This activity is not available yet.'];
@@ -3993,6 +4016,11 @@ if (!function_exists('portal_activity_end_assessment_attempt')) {
         }
         if (($attempt['status'] ?? '') !== 'in_progress') {
             return ['ok' => true, 'attempt' => $attempt, 'already_ended' => true];
+        }
+
+        $restricted = portal_activity_restricted_block($userId);
+        if ($restricted !== null) {
+            return $restricted;
         }
 
         $allowedReasons = ['page_left', 'connection_lost'];
@@ -4790,6 +4818,11 @@ if (!function_exists('portal_activity_save_answer')) {
             return ['ok' => false, 'error' => 'Your session is invalid. Refresh and try again.'];
         }
 
+        $restricted = portal_activity_restricted_block($userId);
+        if ($restricted !== null) {
+            return $restricted;
+        }
+
         $attempt = portal_activity_expire_if_needed($attempt);
         if (($attempt['status'] ?? '') !== 'in_progress') {
             return ['ok' => false, 'error' => 'This attempt can no longer be edited.'];
@@ -4919,6 +4952,11 @@ if (!function_exists('portal_activity_submit_attempt')) {
         }
         if (!portal_activity_verify_attempt_token($attempt, $token)) {
             return ['ok' => false, 'error' => 'Your session is invalid. Refresh and try again.'];
+        }
+
+        $restricted = portal_activity_restricted_block($userId);
+        if ($restricted !== null) {
+            return $restricted;
         }
 
         $attempt = portal_activity_expire_if_needed($attempt);
