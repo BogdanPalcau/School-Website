@@ -905,6 +905,46 @@ try {
         }
     }
     expect_true($foundDeck, 'published deck listed in flashcards hub for student');
+
+    // ── Restricted accounts cannot submit activities ─────────────────────────
+    echo "\n=== Restricted account activity submissions ===\n";
+
+    $restrictMsg = 'Your account is restricted and cannot submit coursework.';
+    $db->prepare('UPDATE users SET account_status = ? WHERE id = ?')
+        ->execute(['restricted', $studentUser['id']]);
+
+    $restrictedStart = portal_activity_start_attempt($practiceId, $studentUser['id']);
+    expect_true(empty($restrictedStart['ok']), 'restricted student cannot start or resume an activity');
+    expect_eq((string) ($restrictedStart['error'] ?? ''), $restrictMsg, 'restricted start uses submit_work error copy');
+
+    $restrictedSave = portal_activity_save_answer(
+        $pAttemptId,
+        $studentUser['id'],
+        $pQid,
+        ['text' => 'should-not-save'],
+        99,
+        $pToken
+    );
+    expect_true(empty($restrictedSave['ok']), 'restricted student cannot save activity answers');
+    expect_eq((string) ($restrictedSave['error'] ?? ''), $restrictMsg, 'restricted save uses submit_work error copy');
+
+    $restrictedSubmit = portal_activity_submit_attempt($pAttemptId, $studentUser['id'], $pToken);
+    expect_true(empty($restrictedSubmit['ok']), 'restricted student cannot submit an activity attempt');
+    expect_eq((string) ($restrictedSubmit['error'] ?? ''), $restrictMsg, 'restricted submit uses submit_work error copy');
+
+    $stuckStmt = $db->prepare("SELECT status FROM activity_attempts WHERE id = ?");
+    $stuckStmt->execute([$pAttemptId]);
+    expect_eq((string) $stuckStmt->fetchColumn(), 'in_progress', 'restricted submit does not change attempt status');
+
+    $answerStmt = $db->prepare(
+        'SELECT answer_json FROM activity_answers WHERE attempt_id = ? AND question_id = ?'
+    );
+    $answerStmt->execute([$pAttemptId, $pQid]);
+    $savedAnswer = (string) ($answerStmt->fetchColumn() ?: '');
+    expect_true(!str_contains($savedAnswer, 'should-not-save'), 'restricted save does not write answers');
+
+    $db->prepare('UPDATE users SET account_status = ? WHERE id = ?')
+        ->execute(['active', $studentUser['id']]);
 } catch (Throwable $e) {
     $failures++;
     echo 'FAIL  uncaught: ' . $e->getMessage() . "\n";
