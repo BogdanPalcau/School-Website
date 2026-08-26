@@ -1191,6 +1191,37 @@ if (!function_exists('portal_activity_strip_inline_images')) {
     }
 }
 
+if (!function_exists('portal_activity_shuffle_match_choices')) {
+    /**
+     * Reorder matching answers so they are not stored parallel to the prompts.
+     * Stable for a given question so player refreshes keep the same pool.
+     *
+     * @param list<string> $choices
+     * @return list<string>
+     */
+    function portal_activity_shuffle_match_choices(array $choices, int $questionId): array
+    {
+        $choices = array_values(array_map(static fn($choice): string => (string) $choice, $choices));
+        $n = count($choices);
+        if ($n < 2) {
+            return $choices;
+        }
+
+        $original = $choices;
+        usort($choices, static function (string $a, string $b) use ($questionId): int {
+            $ka = hash_hmac('sha256', $questionId . "\0" . $a, portal_activity_secret());
+            $kb = hash_hmac('sha256', $questionId . "\0" . $b, portal_activity_secret());
+            return $ka <=> $kb ?: strcmp($a, $b);
+        });
+        if ($choices === $original) {
+            $first = array_shift($choices);
+            $choices[] = (string) $first;
+        }
+
+        return array_values($choices);
+    }
+}
+
 if (!function_exists('portal_activity_load_version_tree')) {
     /**
      * @return array{sections: list<array>, questions: list<array>, options_by_question: array<int, list<array>>}
@@ -1257,10 +1288,13 @@ if (!function_exists('portal_activity_load_version_tree')) {
                             }
                         }
                         $settings['match_lefts'] = $lefts;
-                        $settings['match_choices'] = $rights;
+                        $settings['match_choices'] = portal_activity_shuffle_match_choices(
+                            $rights,
+                            (int) ($q['id'] ?? 0)
+                        );
                     }
                     foreach ([
-                        'accepted_answers', 'correct_value', 'correct_order', 'pairs', 'blanks', 'answer_key',
+                        'accepted_answers', 'correct_value', 'correct', 'correct_order', 'pairs', 'blanks', 'answer_key',
                         'expected_answer', 'keywords',
                     ] as $key) {
                         unset($settings[$key]);
@@ -4311,9 +4345,9 @@ if (!function_exists('portal_activity_get_attempt_for_player')) {
                     $out = [
                         'id' => (int) $o['id'],
                         'option_text_html' => $o['option_text_html'],
-                        'sort_order' => (int) ($o['sort_order'] ?? 0),
                     ];
                     if ($includeCorrect) {
+                        $out['sort_order'] = (int) ($o['sort_order'] ?? 0);
                         $out['is_correct'] = (int) ($o['is_correct'] ?? 0);
                         $out['feedback_html'] = $o['feedback_html'] ?? '';
                     }
@@ -4582,9 +4616,9 @@ if (!function_exists('portal_activity_preview_player_payload')) {
                     $out = [
                         'id' => (int) $o['id'],
                         'option_text_html' => $o['option_text_html'],
-                        'sort_order' => (int) ($o['sort_order'] ?? 0),
                     ];
                     if ($includeCorrect) {
+                        $out['sort_order'] = (int) ($o['sort_order'] ?? 0);
                         $out['is_correct'] = (int) ($o['is_correct'] ?? 0);
                         $out['feedback_html'] = $o['feedback_html'] ?? '';
                     }

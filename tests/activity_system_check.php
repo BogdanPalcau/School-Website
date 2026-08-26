@@ -259,6 +259,50 @@ try {
     ]);
     expect_true(!empty($qAdd['ok']), 'add single_choice with secrets');
 
+    $qMatch = portal_activity_add_question($assessId, 'matching', '<p>Match the capital to its country.</p>', null, [
+        'points' => 3,
+        'settings' => [
+            'pairs' => [
+                ['left' => 'Paris', 'right' => 'France'],
+                ['left' => 'London', 'right' => 'United Kingdom'],
+                ['left' => 'Berlin', 'right' => 'Germany'],
+            ],
+        ],
+    ]);
+    expect_true(!empty($qMatch['ok']), 'add matching question with paired answers');
+
+    $qOrder = portal_activity_add_question($assessId, 'ordering', '<p>Order these events.</p>', null, [
+        'points' => 3,
+        'options' => [
+            ['text' => 'First event'],
+            ['text' => 'Second event'],
+            ['text' => 'Third event'],
+        ],
+        'settings' => [
+            'correct_order' => ['placeholder'],
+        ],
+    ]);
+    expect_true(!empty($qOrder['ok']), 'add ordering question');
+
+    $pairedRights = ['France', 'United Kingdom', 'Germany'];
+    $shuffleAlwaysMoves = true;
+    $shuffleKeepsMembers = true;
+    for ($qidSeed = 1; $qidSeed <= 40; $qidSeed++) {
+        $shuffled = portal_activity_shuffle_match_choices($pairedRights, $qidSeed);
+        if ($shuffled === $pairedRights) {
+            $shuffleAlwaysMoves = false;
+        }
+        $sortedShuffled = $shuffled;
+        $sortedOriginal = $pairedRights;
+        sort($sortedShuffled);
+        sort($sortedOriginal);
+        if ($sortedShuffled !== $sortedOriginal) {
+            $shuffleKeepsMembers = false;
+        }
+    }
+    expect_true($shuffleAlwaysMoves, 'match choice shuffle never keeps pair order');
+    expect_true($shuffleKeepsMembers, 'match choice shuffle keeps the same answers');
+
     $actRow = portal_activity_find($assessId);
     portal_activity_save_settings($assessId, [
         'max_attempts' => 1,
@@ -300,6 +344,41 @@ try {
     // Explicit empty explanation_html is fine; non-empty secret text must not appear.
     expect_true(!str_contains($playerJson, 'Do not show this note'), 'teacher notes text absent');
     expect_true(!str_contains($playerJson, 'should-not-leak'), 'accepted_answers value absent');
+    expect_true(!str_contains($playerJson, '"pairs"'), 'player JSON has no matching pairs key');
+    expect_true(!str_contains($playerJson, '"correct_order"'), 'player JSON has no correct_order');
+
+    $foundMatching = false;
+    $foundOrdering = false;
+    foreach ($player['questions'] ?? [] as $pq) {
+        $type = (string) ($pq['question_type'] ?? '');
+        $settings = is_array($pq['settings'] ?? null) ? $pq['settings'] : [];
+        if ($type === 'matching') {
+            $foundMatching = true;
+            $lefts = is_array($settings['match_lefts'] ?? null) ? $settings['match_lefts'] : [];
+            $choices = is_array($settings['match_choices'] ?? null) ? $settings['match_choices'] : [];
+            expect_eq(count($lefts), 3, 'matching player payload has three prompts');
+            expect_eq(count($choices), 3, 'matching player payload has three choices');
+            $sortedChoices = $choices;
+            $sortedRights = ['France', 'United Kingdom', 'Germany'];
+            sort($sortedChoices);
+            sort($sortedRights);
+            expect_true($sortedChoices === $sortedRights, 'matching choices are the same answers, reordered');
+            expect_true($choices !== ['France', 'United Kingdom', 'Germany'], 'matching choices are not in pair order');
+            expect_true(empty($settings['pairs']), 'matching player settings omit pairs');
+        }
+        if ($type === 'ordering') {
+            $foundOrdering = true;
+            foreach ($pq['options'] ?? [] as $opt) {
+                expect_true(!array_key_exists('sort_order', $opt), 'ordering options omit sort_order while in progress');
+                expect_true(!array_key_exists('is_correct', $opt), 'ordering options omit is_correct while in progress');
+            }
+        }
+        foreach ($pq['options'] ?? [] as $opt) {
+            expect_true(!array_key_exists('sort_order', $opt), 'in-progress options omit sort_order');
+        }
+    }
+    expect_true($foundMatching, 'player payload includes the matching question');
+    expect_true($foundOrdering, 'player payload includes the ordering question');
 
     // ── Attempts ─────────────────────────────────────────────────────────────
     echo "\n=== Attempts ===\n";
