@@ -8,6 +8,7 @@ declare(strict_types=1);
  *   C:\xampp\php\php.exe scripts\seed_assignment1_held_grade.php
  */
 
+require_once __DIR__ . '/require_cli.php';
 require_once __DIR__ . '/../bootstrap.php';
 
 $db = portal_db();
