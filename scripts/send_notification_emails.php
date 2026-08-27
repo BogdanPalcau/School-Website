@@ -12,11 +12,7 @@ declare(strict_types=1);
  * Schedule daily (or hourly) via Task Scheduler / cron when SMTP + PORTAL_BASE_URL are set.
  */
 
-if (PHP_SAPI !== 'cli') {
-    fwrite(STDERR, "This script must be run from the command line.\n");
-    exit(1);
-}
-
+require_once __DIR__ . '/require_cli.php';
 require_once dirname(__DIR__) . '/bootstrap.php';
 
 $withinHours = 24;

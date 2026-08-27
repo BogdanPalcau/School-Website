@@ -3,8 +3,8 @@
 #
 # The application is intended to be served from the public/ folder. The files in
 # this project root (bootstrap.php, db_init.php, course_catalog.php, layout.php)
-# are PHP includes that must never be requested directly, and the database/ and
-# uploads/ folders must never be browsable over HTTP.
+# are PHP includes that must never be requested directly, and the database/,
+# uploads/, scripts/, and tests/ folders must never be reachable over HTTP.
 # ─────────────────────────────────────────────────────────────────────────────
 
 # No directory listings anywhere.
@@ -37,6 +37,8 @@ RewriteRule ^database(?:/|$) - [F,L,NC]
 RewriteRule ^uploads(?:/|$) - [F,L,NC]
 RewriteRule ^includes(?:/|$) - [F,L,NC]
 RewriteRule ^partials(?:/|$) - [F,L,NC]
+RewriteRule ^scripts(?:/|$) - [F,L,NC]
+RewriteRule ^tests(?:/|$) - [F,L,NC]
 RewriteRule ^styles(?:/|$) - [F,L,NC]
 RewriteRule ^style\.css$ public/style.php [L]
 RewriteRule ^public(?:/|$) - [L]

@@ -12,6 +12,7 @@ declare(strict_types=1);
  *   C:\xampp\php\php.exe scripts/seed_accounting_demo.php
  */
 
+require_once __DIR__ . '/require_cli.php';
 require_once __DIR__ . '/../bootstrap.php';
 require_once __DIR__ . '/demo_penguin_files.php';
 
