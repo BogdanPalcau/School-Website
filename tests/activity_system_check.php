@@ -581,6 +581,24 @@ try {
     $wSubmit = portal_activity_submit_attempt($wAttemptId, $studentUser['id'], $wToken);
     expect_true(!empty($wSubmit['ok']), 'submit written attempt');
 
+    $wSubmitPlayer = is_array($wSubmit['player'] ?? null) ? $wSubmit['player'] : [];
+    $wSubmitPlayerJson = portal_activity_json_encode($wSubmitPlayer);
+    expect_true(!str_contains($wSubmitPlayerJson, '"expected_answer"'), 'submit player JSON has no expected_answer');
+    expect_true(!str_contains($wSubmitPlayerJson, '"keywords"'), 'submit player JSON has no keywords');
+    expect_true(!str_contains($wSubmitPlayerJson, 'Running raises the heart rate'), 'model answer absent from submit player JSON');
+    foreach ($wSubmitPlayer['questions'] ?? [] as $pq) {
+        $st = is_array($pq['settings'] ?? null) ? $pq['settings'] : [];
+        expect_true(!array_key_exists('expected_answer', $st), 'submit settings omit expected_answer');
+        expect_true(!array_key_exists('keywords', $st), 'submit settings omit keywords');
+        expect_true(!array_key_exists('auto_suggest', $st), 'submit settings omit auto_suggest');
+    }
+
+    $wAfterPlayer = portal_activity_get_attempt_for_player($wAttemptId, $studentUser['id']);
+    $wAfterPlayerJson = portal_activity_json_encode($wAfterPlayer);
+    expect_true(!str_contains($wAfterPlayerJson, '"expected_answer"'), 'result player JSON has no expected_answer');
+    expect_true(!str_contains($wAfterPlayerJson, '"keywords"'), 'result player JSON has no keywords');
+    expect_true(!str_contains($wAfterPlayerJson, 'Running raises the heart rate'), 'model answer absent from result player JSON');
+
     $wAttemptRow = $db->prepare('SELECT status, score, percentage FROM activity_attempts WHERE id = ?');
     $wAttemptRow->execute([$wAttemptId]);
     $wAfter = $wAttemptRow->fetch(PDO::FETCH_ASSOC) ?: [];
@@ -762,6 +780,73 @@ try {
         }
     }
     expect_true($invalidRow !== null && empty($invalidRow['valid']), 'invalid type row marked invalid');
+
+    expect_eq(portal_activity_csv_correct_letter_keys('A'), ['a'], 'letter key A');
+    expect_eq(portal_activity_csv_correct_letter_keys('A,C'), ['a', 'c'], 'letter key A,C');
+    expect_eq(portal_activity_csv_correct_letter_keys('AC'), ['a', 'c'], 'letter key AC');
+    expect_eq(portal_activity_csv_correct_letter_keys('Carbon dioxide'), null, 'answer text is not a letter key');
+    expect_eq(portal_activity_csv_correct_letter_keys('above'), null, 'word above is not a letter key');
+    expect_true(
+        portal_activity_csv_option_is_correct('Carbon dioxide', 'c', 'Carbon dioxide', true)
+        && !portal_activity_csv_option_is_correct('Carbon dioxide', 'a', 'Oxygen', true)
+        && !portal_activity_csv_option_is_correct('Carbon dioxide', 'b', 'Nitrogen', true)
+        && !portal_activity_csv_option_is_correct('Carbon dioxide', 'd', 'Hydrogen', true),
+        'answer-text correct_answer marks only the matching option'
+    );
+    expect_true(
+        portal_activity_csv_option_is_correct('A,C', 'a', 'Oxygen', false)
+        && !portal_activity_csv_option_is_correct('A,C', 'b', 'Nitrogen', false)
+        && portal_activity_csv_option_is_correct('A,C', 'c', 'Carbon dioxide', false)
+        && !portal_activity_csv_option_is_correct('A,C', 'd', 'Hydrogen', false),
+        'letter-list A,C marks A and C only'
+    );
+
+    act_login_as($teacherUser);
+    $csvQuiz = portal_activity_create($courseId, $folderId, 'CSV Key Quiz', 'quiz', $teacherUser['id']);
+    expect_true(!empty($csvQuiz['ok']), 'create quiz for csv import');
+    $csvQuizId = (int) $csvQuiz['activity_id'];
+    $createdActivityIds[] = $csvQuizId;
+    $csvApply = portal_activity_import_csv_apply(
+        $csvQuizId,
+        "question_type,prompt,option_a,option_b,option_c,option_d,correct_answer,points\n"
+        . "single_choice,Which gas do plants absorb?,Oxygen,Nitrogen,Carbon dioxide,Hydrogen,Carbon dioxide,1\n"
+        . "multiple_choice,Pick the letters,Alpha,Bravo,Charlie,Delta,\"A,C\",1\n"
+    );
+    expect_true(!empty($csvApply['ok']) && (int) ($csvApply['imported'] ?? 0) === 2, 'csv import applied two rows');
+
+    $csvDraftId = portal_activity_draft_version_id($csvQuizId);
+    expect_true($csvDraftId !== null, 'csv quiz has a draft version');
+    $csvTree = portal_activity_load_version_tree((int) $csvDraftId, true);
+    $csvByPrompt = [];
+    foreach ($csvTree['questions'] as $csvQ) {
+        $csvByPrompt[trim(strip_tags((string) ($csvQ['prompt_html'] ?? '')))] = $csvQ;
+    }
+    $gasQ = $csvByPrompt['Which gas do plants absorb?'] ?? null;
+    expect_true($gasQ !== null, 'gas question imported');
+    if ($gasQ !== null) {
+        $gasOpts = $csvTree['options_by_question'][(int) $gasQ['id']] ?? [];
+        $gasFlags = [];
+        foreach ($gasOpts as $opt) {
+            $gasFlags[html_entity_decode(strip_tags((string) ($opt['option_text_html'] ?? '')))] = (int) ($opt['is_correct'] ?? 0);
+        }
+        expect_eq($gasFlags['Oxygen'] ?? -1, 0, 'Oxygen not marked correct from letter a in carbon dioxide');
+        expect_eq($gasFlags['Nitrogen'] ?? -1, 0, 'Nitrogen not marked correct');
+        expect_eq($gasFlags['Carbon dioxide'] ?? -1, 1, 'Carbon dioxide marked correct from answer text');
+        expect_eq($gasFlags['Hydrogen'] ?? -1, 0, 'Hydrogen not marked correct from letter d');
+    }
+    $lettersQ = $csvByPrompt['Pick the letters'] ?? null;
+    expect_true($lettersQ !== null, 'letter-list question imported');
+    if ($lettersQ !== null) {
+        $letterOpts = $csvTree['options_by_question'][(int) $lettersQ['id']] ?? [];
+        $letterFlags = [];
+        foreach ($letterOpts as $opt) {
+            $letterFlags[html_entity_decode(strip_tags((string) ($opt['option_text_html'] ?? '')))] = (int) ($opt['is_correct'] ?? 0);
+        }
+        expect_eq($letterFlags['Alpha'] ?? -1, 1, 'A,C marks Alpha');
+        expect_eq($letterFlags['Bravo'] ?? -1, 0, 'A,C does not mark Bravo');
+        expect_eq($letterFlags['Charlie'] ?? -1, 1, 'A,C marks Charlie');
+        expect_eq($letterFlags['Delta'] ?? -1, 0, 'A,C does not mark Delta');
+    }
 
     // ── Versioning ───────────────────────────────────────────────────────────
     echo "\n=== Versioning ===\n";

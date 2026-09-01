@@ -1292,6 +1292,28 @@ if (!function_exists('portal_activity_load_version_tree')) {
     }
 }
 
+if (!function_exists('portal_activity_student_question_settings')) {
+    /**
+     * Settings that may be sent to the student player.
+     * Marking-assist fields never belong here, even after submit / feedback.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    function portal_activity_student_question_settings(array $settings, bool $includeCorrectAnswers): array
+    {
+        unset($settings['expected_answer'], $settings['keywords'], $settings['auto_suggest']);
+        if (!$includeCorrectAnswers) {
+            foreach ([
+                'accepted_answers', 'correct_value', 'correct_order', 'pairs', 'blanks', 'answer_key',
+            ] as $key) {
+                unset($settings[$key]);
+            }
+        }
+        return $settings;
+    }
+}
+
 // ── Audit / create / mutate ───────────────────────────────────────────────────
 
 if (!function_exists('portal_activity_audit')) {
@@ -4305,7 +4327,10 @@ if (!function_exists('portal_activity_get_attempt_for_player')) {
                 'explanation_html' => $includeCorrect ? ($q['explanation_html'] ?? '') : '',
                 'points' => (float) $q['points'],
                 'required' => (int) $q['required'],
-                'settings' => portal_activity_json_decode((string) $q['settings_json'], []) ?: [],
+                'settings' => portal_activity_student_question_settings(
+                    portal_activity_json_decode((string) $q['settings_json'], []) ?: [],
+                    $includeCorrect
+                ),
                 'media' => is_array($q['media'] ?? null) ? $q['media'] : [],
                 'options' => array_map(static function (array $o) use ($includeCorrect): array {
                     $out = [
@@ -4576,7 +4601,10 @@ if (!function_exists('portal_activity_preview_player_payload')) {
                 'explanation_html' => $includeCorrect ? ($q['explanation_html'] ?? '') : '',
                 'points' => $points,
                 'required' => (int) ($q['required'] ?? 0),
-                'settings' => portal_activity_json_decode((string) ($q['settings_json'] ?? '{}'), []) ?: [],
+                'settings' => portal_activity_student_question_settings(
+                    portal_activity_json_decode((string) ($q['settings_json'] ?? '{}'), []) ?: [],
+                    $includeCorrect
+                ),
                 'media' => is_array($q['media'] ?? null) ? $q['media'] : [],
                 'options' => array_map(static function (array $o) use ($includeCorrect): array {
                     $out = [
@@ -6161,6 +6189,44 @@ if (!function_exists('portal_activity_import_csv_preview')) {
     }
 }
 
+if (!function_exists('portal_activity_csv_correct_letter_keys')) {
+    /**
+     * Letter keys from a CSV correct_answer cell such as "A", "A,C", or "AC".
+     * Returns null when the cell is ordinary answer text, not a letter list.
+     *
+     * @return list<string>|null
+     */
+    function portal_activity_csv_correct_letter_keys(string $correct): ?array
+    {
+        $compact = strtolower((string) preg_replace('/[\s,;\/|]+/', '', $correct));
+        if ($compact === '' || preg_match('/^[a-d]{1,4}$/', $compact) !== 1) {
+            return null;
+        }
+        return array_values(array_unique(str_split($compact)));
+    }
+}
+
+if (!function_exists('portal_activity_csv_option_is_correct')) {
+    function portal_activity_csv_option_is_correct(
+        string $correct,
+        string $letter,
+        string $text,
+        bool $correctMatchesOptionText
+    ): bool {
+        if ($correct === '') {
+            return false;
+        }
+        if (strcasecmp($correct, $letter) === 0 || strcasecmp($correct, $text) === 0) {
+            return true;
+        }
+        if ($correctMatchesOptionText) {
+            return false;
+        }
+        $keys = portal_activity_csv_correct_letter_keys($correct);
+        return $keys !== null && in_array(strtolower($letter), $keys, true);
+    }
+}
+
 if (!function_exists('portal_activity_import_csv_apply')) {
     function portal_activity_import_csv_apply(int $activityId, string $csvText): array
     {
@@ -6198,14 +6264,27 @@ if (!function_exists('portal_activity_import_csv_apply')) {
             $options = [];
             $correct = trim((string) ($data['correct_answer'] ?? ''));
 
+            $optionTexts = [];
             foreach (['a' => 'option_a', 'b' => 'option_b', 'c' => 'option_c', 'd' => 'option_d'] as $letter => $key) {
                 $text = trim((string) ($data[$key] ?? ''));
-                if ($text === '') {
-                    continue;
+                if ($text !== '') {
+                    $optionTexts[$letter] = $text;
                 }
-                $isCorrect = strcasecmp($correct, $letter) === 0
-                    || strcasecmp($correct, $text) === 0
-                    || str_contains(strtolower($correct), strtolower($letter));
+            }
+            $correctMatchesOptionText = false;
+            foreach ($optionTexts as $text) {
+                if (strcasecmp($correct, $text) === 0) {
+                    $correctMatchesOptionText = true;
+                    break;
+                }
+            }
+            foreach ($optionTexts as $letter => $text) {
+                $isCorrect = portal_activity_csv_option_is_correct(
+                    $correct,
+                    $letter,
+                    $text,
+                    $correctMatchesOptionText
+                );
                 $options[] = [
                     'option_text_html' => portal_escape($text),
                     'is_correct' => $isCorrect ? 1 : 0,
